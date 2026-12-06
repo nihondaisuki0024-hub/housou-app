@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#FF5A4E">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="ほうそう">
+  <title>ほうそういいんかいごっこ</title>
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="app-shell">
+    <header class="app-header">
+      <div class="title-badge">
+        <span class="title-icon" aria-hidden="true">🎙️</span>
+        <h1>ほうそういいんかい</h1>
+      </div>
+    </header>
+
+    <main class="studio-main">
+      <!-- Status Lamp & Level Meter -->
+      <section class="status-card" id="statusCard" aria-live="polite">
+        <div class="lamp-row">
+          <div class="on-air-lamp" id="onAirLamp">
+            <span class="lamp-dot" aria-hidden="true"></span>
+            <span class="lamp-en">ON AIR</span>
+          </div>
+          <div class="status-text" id="statusText">おやすみちゅう</div>
+        </div>
+
+        <div class="meter-wrap" aria-label="こえのおおきさ">
+          <div class="meter-bars" id="meterBars">
+            <span class="meter-bar"></span>
+            <span class="meter-bar"></span>
+            <span class="meter-bar"></span>
+            <span class="meter-bar"></span>
+            <span class="meter-bar"></span>
+            <span class="meter-bar"></span>
+            <span class="meter-bar"></span>
+            <span class="meter-bar"></span>
+            <span class="meter-bar"></span>
+            <span class="meter-bar"></span>
+          </div>
+        </div>
+      </section>
+
+      <!-- Friendly Error Banner -->
+      <div class="alert-banner" id="alertBanner" role="alert" hidden>
+        <span id="alertText"></span>
+        <button type="button" class="alert-close" id="alertClose" aria-label="とじる">✕</button>
+      </div>
+
+      <!-- Big Mic ON/OFF Button -->
+      <section class="mic-section">
+        <button type="button" class="btn-mic" id="micToggleBtn" aria-pressed="false">
+          <span class="btn-mic-emoji" id="micBtnEmoji" aria-hidden="true">🎤</span>
+          <span class="btn-mic-label" id="micBtnLabel">ほうそう スタート</span>
+          <span class="btn-mic-sub" id="micBtnSub">おして はなしてね</span>
+        </button>
+      </section>
+
+      <!-- Chime Buttons -->
+      <section class="panel-card">
+        <h2 class="panel-title">🔔 チャイム</h2>
+        <div class="chime-grid">
+          <button type="button" class="btn-chime btn-chime-a" id="chimePinponBtn">
+            <span class="chime-icon" aria-hidden="true">🔔</span>
+            <span class="chime-label">ピンポンパンポーン</span>
+          </button>
+          <button type="button" class="btn-chime btn-chime-b" id="chimeSchoolBtn">
+            <span class="chime-icon" aria-hidden="true">🏫</span>
+            <span class="chime-label">キーンコーン</span>
+          </button>
+        </div>
+      </section>
+
+      <!-- Echo Preset Buttons -->
+      <section class="panel-card">
+        <h2 class="panel-title">🔊 エコー（こえのひびき）</h2>
+        <div class="echo-grid" role="group" aria-label="エコーのつよさ">
+          <button type="button" class="btn-echo" data-echo="none" aria-pressed="false">
+            <span class="echo-name">なし</span>
+          </button>
+          <button type="button" class="btn-echo is-active" data-echo="low" aria-pressed="true">
+            <span class="echo-name">ちょっと</span>
+          </button>
+          <button type="button" class="btn-echo" data-echo="mid" aria-pressed="false">
+            <span class="echo-name">ふつう</span>
+          </button>
+          <button type="button" class="btn-echo" data-echo="high" aria-pressed="false">
+            <span class="echo-name">たいいくかん</span>
+          </button>
+        </div>
+      </section>
+
+      <!-- Record & Playback -->
+      <section class="panel-card">
+        <div class="panel-header-row">
+          <h2 class="panel-title">📼 ろくおん と さいせい</h2>
+          <span class="rec-badge" id="recStatusBadge">まだないよ</span>
+        </div>
+        <div class="rec-grid">
+          <button type="button" class="btn-rec" id="recordBtn" aria-pressed="false">
+            <span class="rec-icon" id="recordBtnIcon" aria-hidden="true">🔴</span>
+            <span class="rec-label" id="recordBtnLabel">ろくおん</span>
+            <span class="rec-sub" id="recordBtnSub">こえをとる</span>
+          </button>
+          <button type="button" class="btn-play" id="playBtn" disabled aria-pressed="false">
+            <span class="rec-icon" id="playBtnIcon" aria-hidden="true">▶️</span>
+            <span class="rec-label" id="playBtnLabel">さいせい</span>
+            <span class="rec-sub" id="playBtnSub">とってから おしてね</span>
+          </button>
+        </div>
+      </section>
+    </main>
+
+    <footer class="app-footer">
+      <button type="button" class="btn-parent-help" id="parentHelpBtn">
+        おとなのひとへ（つかいかた）
+      </button>
+    </footer>
+  </div>
+
+  <!-- Parent Help Modal -->
+  <div class="modal-backdrop" id="helpModal" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="helpModalTitle">
+      <div class="modal-header">
+        <h2 id="helpModalTitle">おとなの方へ・つかいかた</h2>
+        <button type="button" class="modal-close" id="closeHelpBtn" aria-label="とじる">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="install-box" id="installBox" hidden>
+          <p class="install-box-text">このスマホのホーム画面にアプリとして追加できます。</p>
+          <button type="button" class="btn-install" id="installAppBtn">ホーム画面に追加する</button>
+        </div>
+
+        <div class="help-block">
+          <h3>📱 ホーム画面に追加する方法（Android）</h3>
+          <ol>
+            <li>Chromeの右上の「︙」メニューを開きます。</li>
+            <li>「ホーム画面に追加」または「アプリをインストール」をタップします。</li>
+            <li>ホーム画面にアイコンが追加され、アプリのように全画面で使えます。</li>
+          </ol>
+        </div>
+
+        <div class="help-block">
+          <h3>🔊 Bluetoothスピーカーで使うコツ</h3>
+          <ul>
+            <li><strong>ハウリング対策：</strong>スマホとスピーカーが近すぎると「キーン」と鳴ることがあります。少し離して使うか、スピーカーの音量を下げてください。</li>
+            <li><strong>通話モード対策：</strong>マイク内蔵スピーカーの場合、スマホ本体のマイクを優先して使うようになっていますが、機種によってはスピーカー音量が少し下がることがあります。</li>
+            <li><strong>エコー：</strong>「ちょっと」〜「ふつう」が聞きやすくおすすめです。「たいいくかん」は広い会場風の響きになります。</li>
+          </ul>
+        </div>
+
+        <div class="help-block">
+          <h3>🔒 マイクが使えないとき</h3>
+          <p>Androidのブラウザでマイクを使うには、<strong>HTTPS</strong> のURL（GitHub Pages や Cloudflare Pages など）で開く必要があります。</p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
