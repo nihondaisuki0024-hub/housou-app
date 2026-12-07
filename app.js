@@ -8,7 +8,13 @@
     high: { wet: 0.72, feedback: 0.5, delay: 0.33 }
   };
 
-  const MAX_RECORD_SECONDS = 60;
+  const VOICE_LABELS = {
+    normal: 'ふつう',
+    high: 'たかいこえ',
+    monster: 'かいじゅう',
+    robot: 'ロボット'
+  };
+
   const BLUETOOTH_MIC_RE = /(bluetooth|hands[- ]?free|headset|earbud|airpods|buds|sco|hfp)/i;
   const BUILTIN_MIC_RE = /(built[- ]?in|internal|phone|bottom|front|rear|speakerphone|default)/i;
 
@@ -29,17 +35,7 @@
   const chimePinponBtn = document.getElementById('chimePinponBtn');
   const chimeSchoolBtn = document.getElementById('chimeSchoolBtn');
   const echoButtons = Array.from(document.querySelectorAll('.btn-echo'));
-
-  const recStatusBadge = document.getElementById('recStatusBadge');
-  const recordBtn = document.getElementById('recordBtn');
-  const recordBtnIcon = document.getElementById('recordBtnIcon');
-  const recordBtnLabel = document.getElementById('recordBtnLabel');
-  const recordBtnSub = document.getElementById('recordBtnSub');
-
-  const playBtn = document.getElementById('playBtn');
-  const playBtnIcon = document.getElementById('playBtnIcon');
-  const playBtnLabel = document.getElementById('playBtnLabel');
-  const playBtnSub = document.getElementById('playBtnSub');
+  const voiceButtons = Array.from(document.querySelectorAll('.btn-voice'));
 
   const parentHelpBtn = document.getElementById('parentHelpBtn');
   const helpModal = document.getElementById('helpModal');
@@ -57,7 +53,13 @@
   let feedbackGain = null;
   let wetGain = null;
 
+  // Voice Changer Graph Nodes
+  let voiceInputNode = null;
+  let voiceOutputNode = null;
+  let voiceBranchGains = null;
+
   let currentEchoKey = 'low';
+  let currentVoiceKey = 'normal';
 
   // Live Mic State
   let isLive = false;
@@ -70,23 +72,6 @@
   // Chime State
   let chimeVisualTimers = [];
 
-  // Record & Playback State
-  let isRecording = false;
-  let mediaRecorder = null;
-  let recordStream = null;
-  let recordedChunks = [];
-  let recordSeconds = 0;
-  let recordTimerId = null;
-
-  let recordedBlob = null;
-  let recordedAudioBuffer = null;
-  let recordedObjectUrl = null;
-  let recordedDurationSec = 0;
-
-  let isPlaying = false;
-  let playbackSourceNode = null;
-  let fallbackAudioEl = null;
-
   // PWA Install Prompt
   let deferredInstallPrompt = null;
 
@@ -98,6 +83,148 @@
   function hideAlert() {
     alertBanner.hidden = true;
     alertText.textContent = '';
+  }
+
+  /**
+   * Build a pure Web Audio dual-delay granular pitch shifter.
+   * direction: 'up' (high voice) ramps delay 1 -> 0; 'down' (monster) ramps delay 0 -> 1.
+   */
+  function createPitchShifterBranch(ctx, inputNode, bufferTime, delayExcursion, direction) {
+    const sampleRate = ctx.sampleRate;
+    const frameCount = Math.max(256, Math.round(bufferTime * sampleRate));
+
+    const rampBuffer = ctx.createBuffer(1, frameCount, sampleRate);
+    const windowBuffer = ctx.createBuffer(1, frameCount, sampleRate);
+    const rampData = rampBuffer.getChannelData(0);
+    const windowData = windowBuffer.getChannelData(0);
+
+    for (let i = 0; i < frameCount; i += 1) {
+      const p = i / frameCount;
+      rampData[i] = direction === 'up' ? 1 - p : p;
+      const s = Math.sin(Math.PI * p);
+      windowData[i] = s * s;
+    }
+
+    const branchOut = ctx.createGain();
+    branchOut.gain.value = 1.0;
+
+    const t0 = ctx.currentTime + 0.02;
+
+    const createChannel = (offsetSec) => {
+      const delay = ctx.createDelay(0.5);
+      delay.delayTime.value = 0.002;
+
+      const fadeGain = ctx.createGain();
+      fadeGain.gain.value = 0;
+
+      const rampSrc = ctx.createBufferSource();
+      rampSrc.buffer = rampBuffer;
+      rampSrc.loop = true;
+
+      const rampScale = ctx.createGain();
+      rampScale.gain.value = delayExcursion;
+
+      const winSrc = ctx.createBufferSource();
+      winSrc.buffer = windowBuffer;
+      winSrc.loop = true;
+
+      inputNode.connect(delay);
+      delay.connect(fadeGain);
+      fadeGain.connect(branchOut);
+
+      rampSrc.connect(rampScale);
+      rampScale.connect(delay.delayTime);
+      winSrc.connect(fadeGain.gain);
+
+      rampSrc.start(t0, offsetSec);
+      winSrc.start(t0, offsetSec);
+    };
+
+    createChannel(0);
+    createChannel(bufferTime / 2);
+
+    return branchOut;
+  }
+
+  function buildVoiceChangerGraph() {
+    voiceInputNode = audioCtx.createGain();
+    voiceInputNode.gain.value = 1.0;
+
+    voiceOutputNode = audioCtx.createGain();
+    voiceOutputNode.gain.value = 1.0;
+
+    // 1. Normal branch
+    const normalOut = audioCtx.createGain();
+    voiceInputNode.connect(normalOut);
+    normalOut.connect(voiceOutputNode);
+
+    // 2. High voice branch (~1.45x pitch up)
+    const highShifter = createPitchShifterBranch(audioCtx, voiceInputNode, 0.08, 0.036, 'up');
+    const highShelf = audioCtx.createBiquadFilter();
+    highShelf.type = 'highshelf';
+    highShelf.frequency.value = 1800;
+    highShelf.gain.value = 3;
+    const highOut = audioCtx.createGain();
+    highShifter.connect(highShelf);
+    highShelf.connect(highOut);
+    highOut.connect(voiceOutputNode);
+
+    // 3. Monster branch (~0.72x pitch down)
+    const monsterShifter = createPitchShifterBranch(audioCtx, voiceInputNode, 0.09, 0.0252, 'down');
+    const lowShelf = audioCtx.createBiquadFilter();
+    lowShelf.type = 'lowshelf';
+    lowShelf.frequency.value = 240;
+    lowShelf.gain.value = 5;
+    const monsterOut = audioCtx.createGain();
+    monsterShifter.connect(lowShelf);
+    lowShelf.connect(monsterOut);
+    monsterOut.connect(voiceOutputNode);
+
+    // 4. Robot branch (55Hz ring modulator + subtle dry bleed + short metallic comb delay)
+    const ringGain = audioCtx.createGain();
+    ringGain.gain.value = 0;
+
+    const ringOsc = audioCtx.createOscillator();
+    ringOsc.type = 'sine';
+    ringOsc.frequency.value = 55;
+
+    const modDepth = audioCtx.createGain();
+    modDepth.gain.value = 0.85;
+
+    ringOsc.connect(modDepth);
+    modDepth.connect(ringGain.gain);
+    ringOsc.start();
+
+    const robotDryBleed = audioCtx.createGain();
+    robotDryBleed.gain.value = 0.2;
+
+    const robotMix = audioCtx.createGain();
+    robotMix.gain.value = 1.0;
+
+    voiceInputNode.connect(ringGain);
+    ringGain.connect(robotMix);
+    voiceInputNode.connect(robotDryBleed);
+    robotDryBleed.connect(robotMix);
+
+    const combDelay = audioCtx.createDelay(0.1);
+    combDelay.delayTime.value = 0.012;
+    const combFeedback = audioCtx.createGain();
+    combFeedback.gain.value = 0.42;
+
+    const robotOut = audioCtx.createGain();
+    robotMix.connect(combDelay);
+    combDelay.connect(combFeedback);
+    combFeedback.connect(combDelay);
+    robotMix.connect(robotOut);
+    combDelay.connect(robotOut);
+    robotOut.connect(voiceOutputNode);
+
+    voiceBranchGains = {
+      normal: normalOut,
+      high: highOut,
+      monster: monsterOut,
+      robot: robotOut
+    };
   }
 
   function ensureAudioGraph() {
@@ -143,7 +270,9 @@
       lowpassFilter.connect(wetGain);
       wetGain.connect(masterGain);
 
+      buildVoiceChangerGraph();
       applyEchoPreset(currentEchoKey, true);
+      applyVoicePreset(currentVoiceKey, true);
     }
 
     if (audioCtx.state === 'suspended') {
@@ -178,18 +307,37 @@
     }
   }
 
+  function applyVoicePreset(voiceKey, immediate = false) {
+    const resolvedKey = VOICE_LABELS[voiceKey] ? voiceKey : 'normal';
+    currentVoiceKey = resolvedKey;
+
+    voiceButtons.forEach((btn) => {
+      const active = btn.dataset.voice === resolvedKey;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-pressed', String(active));
+    });
+
+    updateStatusUI();
+
+    if (!audioCtx || !voiceBranchGains) return;
+
+    const now = audioCtx.currentTime;
+    Object.entries(voiceBranchGains).forEach(([key, gainNode]) => {
+      const target = key === resolvedKey ? 1.0 : 0.0;
+      if (immediate) {
+        gainNode.gain.setValueAtTime(target, now);
+      } else {
+        gainNode.gain.setTargetAtTime(target, now, 0.02);
+      }
+    });
+  }
+
   function updateStatusUI() {
-    statusCard.classList.remove('is-live', 'is-recording', 'is-playing');
+    statusCard.classList.toggle('is-live', isLive);
 
     if (isLive) {
-      statusCard.classList.add('is-live');
-      statusText.textContent = 'ほうそうちゅう！';
-    } else if (isRecording) {
-      statusCard.classList.add('is-recording');
-      statusText.textContent = `ろくおんちゅう（${recordSeconds}びょう）`;
-    } else if (isPlaying) {
-      statusCard.classList.add('is-playing');
-      statusText.textContent = 'ろくおんを ながしているよ';
+      const voiceSuffix = currentVoiceKey === 'normal' ? '' : `（${VOICE_LABELS[currentVoiceKey]}）`;
+      statusText.textContent = `ほうそうちゅう！${voiceSuffix}`;
     } else {
       statusText.textContent = 'おやすみちゅう';
     }
@@ -277,16 +425,16 @@
     return null;
   }
 
-  async function requestMicStream(preferRawAudio) {
+  async function requestMicStream() {
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       throw new Error('NO_MEDIA_DEVICES');
     }
 
     const preferredDeviceId = await findPreferredPhoneMicId();
     const audioConfig = {
-      echoCancellation: !preferRawAudio ? true : false,
-      noiseSuppression: !preferRawAudio ? true : false,
-      autoGainControl: !preferRawAudio ? true : false
+      echoCancellation: false,
+      noiseSuppression: false,
+      autoGainControl: false
     };
 
     if (preferredDeviceId) {
@@ -308,16 +456,10 @@
 
   async function startLiveMic() {
     hideAlert();
-    if (isRecording) {
-      stopRecording();
-    }
-    if (isPlaying) {
-      stopPlayback();
-    }
 
     try {
       await ensureAudioGraph();
-      const stream = await requestMicStream(true);
+      const stream = await requestMicStream();
 
       liveStream = stream;
       liveSourceNode = audioCtx.createMediaStreamSource(stream);
@@ -327,9 +469,10 @@
       analyserNode = audioCtx.createAnalyser();
       analyserNode.fftSize = 256;
 
-      // MediaStreamAudioSourceNode -> micGain -> analyser -> masterGain & echoSendGain
+      // liveSourceNode -> micGainNode -> voiceInputNode -> [4 branches] -> voiceOutputNode -> analyserNode -> masterGain & echoSendGain
       liveSourceNode.connect(micGainNode);
-      micGainNode.connect(analyserNode);
+      micGainNode.connect(voiceInputNode);
+      voiceOutputNode.connect(analyserNode);
       analyserNode.connect(masterGain);
       analyserNode.connect(echoSendGain);
 
@@ -365,6 +508,11 @@
         micGainNode.disconnect();
       } catch (_) {}
       micGainNode = null;
+    }
+    if (voiceOutputNode) {
+      try {
+        voiceOutputNode.disconnect();
+      } catch (_) {}
     }
     if (analyserNode) {
       try {
@@ -467,247 +615,6 @@
     }
   }
 
-  // Record & Playback
-  function pickSupportedRecorderMimeType() {
-    if (typeof MediaRecorder === 'undefined' || !MediaRecorder.isTypeSupported) {
-      return '';
-    }
-    const candidates = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4'];
-    return candidates.find((type) => MediaRecorder.isTypeSupported(type)) || '';
-  }
-
-  async function startRecording() {
-    hideAlert();
-    if (typeof MediaRecorder === 'undefined') {
-      showAlert('このブラウザでは ろくおんが つかえません。');
-      return;
-    }
-
-    if (isLive) {
-      stopLiveMic();
-    }
-    if (isPlaying) {
-      stopPlayback();
-    }
-
-    try {
-      await ensureAudioGraph();
-      const stream = await requestMicStream(false);
-      recordStream = stream;
-      recordedChunks = [];
-      recordSeconds = 0;
-
-      const mimeType = pickSupportedRecorderMimeType();
-      mediaRecorder = mimeType
-        ? new MediaRecorder(stream, { mimeType })
-        : new MediaRecorder(stream);
-
-      mediaRecorder.ondataavailable = (event) => {
-        if (event.data && event.data.size > 0) {
-          recordedChunks.push(event.data);
-        }
-      };
-
-      mediaRecorder.onstop = handleRecordingFinished;
-      mediaRecorder.start(250);
-
-      isRecording = true;
-      recordBtn.classList.add('is-recording');
-      recordBtn.setAttribute('aria-pressed', 'true');
-      recordBtnIcon.textContent = '⏹️';
-      recordBtnLabel.textContent = 'ろくおん とめる';
-      recordBtnSub.textContent = '0びょう';
-
-      recStatusBadge.textContent = '0びょう ろくおんちゅう';
-      recStatusBadge.classList.remove('is-ready');
-      recStatusBadge.classList.add('is-recording');
-      playBtn.disabled = true;
-
-      updateStatusUI();
-
-      clearInterval(recordTimerId);
-      recordTimerId = setInterval(() => {
-        recordSeconds += 1;
-        recordBtnSub.textContent = `${recordSeconds}びょう`;
-        recStatusBadge.textContent = `${recordSeconds}びょう ろくおんちゅう`;
-        updateStatusUI();
-
-        if (recordSeconds >= MAX_RECORD_SECONDS) {
-          stopRecording();
-        }
-      }, 1000);
-    } catch (err) {
-      cleanupRecordStream();
-      showAlert(describeMicError(err));
-    }
-  }
-
-  function cleanupRecordStream() {
-    if (recordStream) {
-      recordStream.getTracks().forEach((track) => track.stop());
-      recordStream = null;
-    }
-  }
-
-  function stopRecording() {
-    clearInterval(recordTimerId);
-    recordTimerId = null;
-
-    if (mediaRecorder && mediaRecorder.state !== 'inactive') {
-      mediaRecorder.stop();
-    } else {
-      cleanupRecordStream();
-      isRecording = false;
-      updateRecordButtonIdle();
-      updateStatusUI();
-    }
-  }
-
-  function updateRecordButtonIdle() {
-    recordBtn.classList.remove('is-recording');
-    recordBtn.setAttribute('aria-pressed', 'false');
-    recordBtnIcon.textContent = '🔴';
-    recordBtnLabel.textContent = 'ろくおん';
-    recordBtnSub.textContent = recordedBlob ? 'とりなおす' : 'こえをとる';
-  }
-
-  async function handleRecordingFinished() {
-    isRecording = false;
-    cleanupRecordStream();
-
-    const finalSeconds = Math.max(1, recordSeconds);
-    const recorderMime = (mediaRecorder && mediaRecorder.mimeType) || 'audio/webm';
-    mediaRecorder = null;
-
-    if (recordedChunks.length === 0) {
-      updateRecordButtonIdle();
-      updateStatusUI();
-      showAlert('こえが うまく とれませんでした。もういちど ろくおんしてみてね。');
-      return;
-    }
-
-    if (recordedObjectUrl) {
-      URL.revokeObjectURL(recordedObjectUrl);
-      recordedObjectUrl = null;
-    }
-
-    recordedBlob = new Blob(recordedChunks, { type: recorderMime });
-    recordedObjectUrl = URL.createObjectURL(recordedBlob);
-    recordedAudioBuffer = null;
-    recordedDurationSec = finalSeconds;
-
-    try {
-      await ensureAudioGraph();
-      const arrayBuf = await recordedBlob.arrayBuffer();
-      const decoded = await audioCtx.decodeAudioData(arrayBuf.slice(0));
-      recordedAudioBuffer = decoded;
-      recordedDurationSec = Math.max(1, Math.round(decoded.duration));
-    } catch (_) {
-      // Fallback to Blob URL playback if decodeAudioData is unsupported for this codec
-      recordedAudioBuffer = null;
-    }
-
-    recStatusBadge.textContent = `${recordedDurationSec}びょう あるよ`;
-    recStatusBadge.classList.remove('is-recording');
-    recStatusBadge.classList.add('is-ready');
-
-    playBtn.disabled = false;
-    playBtnSub.textContent = `${recordedDurationSec}びょう をながす`;
-
-    updateRecordButtonIdle();
-    updateStatusUI();
-  }
-
-  async function startPlayback() {
-    hideAlert();
-    if (!recordedBlob) return;
-
-    if (isLive) {
-      stopLiveMic();
-    }
-    if (isRecording) {
-      stopRecording();
-    }
-
-    try {
-      await ensureAudioGraph();
-    } catch (_) {
-      showAlert('おとをだす じゅんびに しっぱいしました。');
-      return;
-    }
-
-    isPlaying = true;
-    playBtn.classList.add('is-playing');
-    playBtn.setAttribute('aria-pressed', 'true');
-    playBtnIcon.textContent = '⏹️';
-    playBtnLabel.textContent = 'とめる';
-    playBtnSub.textContent = 'さいせいちゅう';
-    updateStatusUI();
-
-    if (recordedAudioBuffer) {
-      const source = audioCtx.createBufferSource();
-      source.buffer = recordedAudioBuffer;
-      source.connect(masterGain);
-      source.connect(echoSendGain);
-      playbackSourceNode = source;
-
-      source.onended = () => {
-        if (playbackSourceNode === source) {
-          stopPlayback();
-        }
-      };
-      source.start(0);
-    } else if (recordedObjectUrl) {
-      const audio = new Audio(recordedObjectUrl);
-      fallbackAudioEl = audio;
-      audio.onended = () => {
-        if (fallbackAudioEl === audio) {
-          stopPlayback();
-        }
-      };
-      audio.onerror = () => {
-        stopPlayback();
-        showAlert('ろくおんを さいせいできませんでした。');
-      };
-      audio.play().catch(() => {
-        stopPlayback();
-        showAlert('ろくおんを さいせいできませんでした。');
-      });
-    } else {
-      stopPlayback();
-    }
-  }
-
-  function stopPlayback() {
-    isPlaying = false;
-
-    if (playbackSourceNode) {
-      try {
-        playbackSourceNode.onended = null;
-        playbackSourceNode.stop();
-        playbackSourceNode.disconnect();
-      } catch (_) {}
-      playbackSourceNode = null;
-    }
-
-    if (fallbackAudioEl) {
-      try {
-        fallbackAudioEl.pause();
-        fallbackAudioEl.currentTime = 0;
-      } catch (_) {}
-      fallbackAudioEl = null;
-    }
-
-    playBtn.classList.remove('is-playing');
-    playBtn.setAttribute('aria-pressed', 'false');
-    playBtnIcon.textContent = '▶️';
-    playBtnLabel.textContent = 'さいせい';
-    playBtnSub.textContent = recordedBlob
-      ? `${recordedDurationSec}びょう をながす`
-      : 'とってから おしてね';
-    updateStatusUI();
-  }
-
   // Event Listeners
   micToggleBtn.addEventListener('click', () => {
     if (isLive) {
@@ -726,20 +633,10 @@
     });
   });
 
-  recordBtn.addEventListener('click', () => {
-    if (isRecording) {
-      stopRecording();
-    } else {
-      startRecording();
-    }
-  });
-
-  playBtn.addEventListener('click', () => {
-    if (isPlaying) {
-      stopPlayback();
-    } else {
-      startPlayback();
-    }
+  voiceButtons.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      applyVoicePreset(btn.dataset.voice);
+    });
   });
 
   alertClose.addEventListener('click', hideAlert);
@@ -781,10 +678,8 @@
 
   // Clean up mic if tab/app is backgrounded
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) {
-      if (isLive) stopLiveMic();
-      if (isRecording) stopRecording();
-      if (isPlaying) stopPlayback();
+    if (document.hidden && isLive) {
+      stopLiveMic();
     }
   });
 

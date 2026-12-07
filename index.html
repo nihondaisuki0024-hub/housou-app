@@ -99,22 +99,25 @@
         </div>
       </section>
 
-      <!-- Record & Playback -->
+      <!-- Voice Changer -->
       <section class="panel-card">
-        <div class="panel-header-row">
-          <h2 class="panel-title">📼 ろくおん と さいせい</h2>
-          <span class="rec-badge" id="recStatusBadge">まだないよ</span>
-        </div>
-        <div class="rec-grid">
-          <button type="button" class="btn-rec" id="recordBtn" aria-pressed="false">
-            <span class="rec-icon" id="recordBtnIcon" aria-hidden="true">🔴</span>
-            <span class="rec-label" id="recordBtnLabel">ろくおん</span>
-            <span class="rec-sub" id="recordBtnSub">こえをとる</span>
+        <h2 class="panel-title">🎭 こえチェンジ</h2>
+        <div class="voice-grid" role="group" aria-label="こえのかわりかた">
+          <button type="button" class="btn-voice is-active" data-voice="normal" aria-pressed="true">
+            <span class="voice-icon" aria-hidden="true">🙂</span>
+            <span class="voice-label">ふつう</span>
           </button>
-          <button type="button" class="btn-play" id="playBtn" disabled aria-pressed="false">
-            <span class="rec-icon" id="playBtnIcon" aria-hidden="true">▶️</span>
-            <span class="rec-label" id="playBtnLabel">さいせい</span>
-            <span class="rec-sub" id="playBtnSub">とってから おしてね</span>
+          <button type="button" class="btn-voice" data-voice="high" aria-pressed="false">
+            <span class="voice-icon" aria-hidden="true">🐿️</span>
+            <span class="voice-label">たかいこえ</span>
+          </button>
+          <button type="button" class="btn-voice" data-voice="monster" aria-pressed="false">
+            <span class="voice-icon" aria-hidden="true">🦖</span>
+            <span class="voice-label">かいじゅう</span>
+          </button>
+          <button type="button" class="btn-voice" data-voice="robot" aria-pressed="false">
+            <span class="voice-icon" aria-hidden="true">🤖</span>
+            <span class="voice-label">ロボット</span>
           </button>
         </div>
       </section>
@@ -155,6 +158,7 @@
             <li><strong>ハウリング対策：</strong>スマホとスピーカーが近すぎると「キーン」と鳴ることがあります。少し離して使うか、スピーカーの音量を下げてください。</li>
             <li><strong>通話モード対策：</strong>マイク内蔵スピーカーの場合、スマホ本体のマイクを優先して使うようになっていますが、機種によってはスピーカー音量が少し下がることがあります。</li>
             <li><strong>エコー：</strong>「ちょっと」〜「ふつう」が聞きやすくおすすめです。「たいいくかん」は広い会場風の響きになります。</li>
+            <li><strong>こえチェンジ：</strong>話している途中でも「たかいこえ」「かいじゅう」「ロボット」をリアルタイムで切り替えられます。</li>
           </ul>
         </div>
 
